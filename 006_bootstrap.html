@@ -1,0 +1,434 @@
+<!-- file number : 006 -->
+<!-- full path name : ./scene/304_SceneHTML.html -->
+<!-- //////// -->
+<!-- description : Enhanced DOM-minimal HTML5 entry point providing a cyberpunk/tech -->
+<!-- loading screen overlay, real-time file-by-file loading status, a collapsible -->
+<!-- error/log dropdown with copy-to-clipboard functionality, and a WebGL canvas mount. -->
+<!-- Dynamically imports Three.js r185 from CDN and the 5 core engine modules sequentially. -->
+<!-- Includes explicit file:// protocol detection and workaround instructions for Chromium CORS restrictions. -->
+<!-- //////// -->
+<!-- best for : 3d graphics — bootstrapping the 1M..10M entity scene directly in the -->
+<!-- browser without requiring Webpack, Vite, or a build step. Provides immediate -->
+<!-- visual feedback on module loading status, CDN fetching, and runtime exceptions. -->
+<!-- ////// -->
+<!-- What this file will do : -->
+<!-- 1. Render a full-screen WebGL canvas for Three.js r185. -->
+<!-- 2. Display an enhanced glassmorphism loading screen with a progress bar. -->
+<!-- 3. Show each file being loaded with real-time status indicators (Pending/Loading/Success/Error). -->
+<!-- 4. Provide a collapsible System Logs & Errors dropdown with a "Copy Logs" button. -->
+<!-- 5. Dynamically import Three.js r185 via CDN and the 5 local JS modules. -->
+<!-- 6. Detect file:// protocol and provide exact browser-specific CORS workarounds if blocked. -->
+<!-- license : MIT -->
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AAA 3D Engine - 100k Cubes Scene</title>
+    <style>
+        :root {
+            --bg: #05070a;
+            --card-bg: rgba(15, 20, 25, 0.85);
+            --border: rgba(0, 243, 255, 0.2);
+            --cyan: #00f3ff;
+            --green: #00ff88;
+            --red: #ff2a6d;
+            --yellow: #ffd700;
+            --text: #e0e6ed;
+            --text-dim: #6b7c93;
+        }
+
+        body {
+            margin: 0; padding: 0; background: var(--bg); color: var(--text);
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            overflow: hidden;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        canvas {
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1;
+        }
+
+        /* Loading Overlay */
+        #loading-overlay {
+            position: fixed; inset: 0; z-index: 100;
+            background: radial-gradient(circle at center, #0a1118 0%, #020406 100%);
+            display: flex; align-items: center; justify-content: center;
+            transition: opacity 0.8s ease, visibility 0.8s ease;
+        }
+        #loading-overlay.hidden {
+            opacity: 0; visibility: hidden; pointer-events: none;
+        }
+
+        .loader-card {
+            width: 540px; max-width: 90vw;
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 32px;
+            backdrop-filter: blur(16px);
+            box-shadow: 0 20px 60px rgba(0,0,0,0.5), 0 0 40px rgba(0, 243, 255, 0.05);
+        }
+
+        .loader-card h1 {
+            margin: 0 0 24px 0; font-size: 20px; font-weight: 600;
+            letter-spacing: 2px; text-transform: uppercase;
+            color: var(--text);
+        }
+        .loader-card h1 .accent { color: var(--cyan); }
+
+        .progress-container {
+            display: flex; align-items: center; gap: 16px; margin-bottom: 24px;
+        }
+        .progress-bar {
+            flex: 1; height: 6px; background: rgba(255,255,255,0.05);
+            border-radius: 3px; overflow: hidden;
+        }
+        .progress-fill {
+            height: 100%; width: 0%; background: linear-gradient(90deg, var(--cyan), var(--green));
+            transition: width 0.3s ease; box-shadow: 0 0 10px var(--cyan);
+        }
+        .progress-text {
+            font-family: 'JetBrains Mono', monospace; font-size: 14px; color: var(--cyan);
+            min-width: 40px; text-align: right;
+        }
+
+        .file-list {
+            display: flex; flex-direction: column; gap: 8px;
+            max-height: 260px; overflow-y: auto;
+            padding-right: 8px;
+        }
+        .file-item {
+            display: flex; align-items: center; gap: 12px;
+            font-family: 'JetBrains Mono', monospace; font-size: 13px;
+            padding: 10px 14px; background: rgba(0,0,0,0.2); border-radius: 6px;
+            border: 1px solid transparent; transition: all 0.2s;
+        }
+        .file-item.loading { border-color: var(--yellow); background: rgba(255, 215, 0, 0.05); }
+        .file-item.success { border-color: rgba(0, 255, 136, 0.3); }
+        .file-item.error { border-color: var(--red); background: rgba(255, 42, 109, 0.1); }
+
+        .status {
+            font-size: 16px; width: 20px; text-align: center;
+        }
+        .status.pending { color: var(--text-dim); }
+        .status.loading { color: var(--yellow); animation: spin 1s linear infinite; display: inline-block; }
+        .status.success { color: var(--green); }
+        .status.error { color: var(--red); }
+
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+
+        .name { flex: 1; color: var(--text); }
+        .message { color: var(--text-dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+
+        /* Scrollbar styling */
+        .file-list::-webkit-scrollbar, .error-log::-webkit-scrollbar { width: 6px; }
+        .file-list::-webkit-scrollbar-track, .error-log::-webkit-scrollbar-track { background: transparent; }
+        .file-list::-webkit-scrollbar-thumb, .error-log::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
+
+        /* Error Dropdown */
+        .error-dropdown {
+            position: fixed; bottom: 20px; right: 20px; z-index: 200;
+            width: 480px; max-width: calc(100vw - 40px);
+            font-family: 'JetBrains Mono', monospace;
+        }
+        .error-toggle {
+            width: 100%; padding: 12px 16px;
+            background: rgba(15, 20, 25, 0.9); border: 1px solid var(--border);
+            border-radius: 8px; color: var(--text); cursor: pointer;
+            display: flex; align-items: center; justify-content: space-between;
+            font-size: 13px; font-weight: 600; letter-spacing: 1px;
+            transition: all 0.2s;
+            backdrop-filter: blur(8px);
+        }
+        .error-dropdown.has-errors .error-toggle {
+            border-color: var(--red); background: rgba(255, 42, 109, 0.15);
+            color: var(--red);
+            box-shadow: 0 0 15px rgba(255, 42, 109, 0.2);
+        }
+        .error-toggle .icon { margin-right: 8px; }
+        .error-toggle .arrow { transition: transform 0.3s; }
+
+        .error-content {
+            max-height: 0; overflow: hidden; transition: max-height 0.4s ease, margin-top 0.4s ease;
+            background: rgba(10, 12, 16, 0.95); border: 1px solid var(--border);
+            border-radius: 8px; margin-top: 0;
+            backdrop-filter: blur(12px);
+        }
+        .error-content.open {
+            max-height: 400px; margin-top: 8px;
+            display: flex; flex-direction: column;
+        }
+        .error-header {
+            padding: 12px 16px; border-bottom: 1px solid var(--border);
+            display: flex; justify-content: space-between; align-items: center;
+            font-size: 12px; color: var(--text-dim); text-transform: uppercase;
+        }
+        .copy-btn {
+            background: var(--cyan); color: #000; border: none; padding: 6px 12px;
+            border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer;
+            text-transform: uppercase; letter-spacing: 0.5px;
+            transition: background 0.2s;
+        }
+        .copy-btn:hover { background: #fff; }
+
+        .error-log {
+            flex: 1; overflow-y: auto; padding: 12px 16px; font-size: 11px; line-height: 1.6;
+        }
+        .log-entry { margin-bottom: 4px; word-break: break-all; }
+        .log-entry.info { color: var(--text-dim); }
+        .log-entry.success { color: var(--green); }
+        .log-entry.warn { color: var(--yellow); font-weight: 600; }
+        .log-entry.error { color: var(--red); font-weight: 600; }
+        .log-entry.cmd { color: var(--cyan); background: rgba(0, 243, 255, 0.1); padding: 4px 8px; border-radius: 4px; margin: 4px 0; display: inline-block; cursor: pointer; border: 1px solid rgba(0, 243, 255, 0.3); }
+        .log-entry.cmd:hover { background: rgba(0, 243, 255, 0.2); }
+    </style>
+</head>
+<body>
+    <canvas id="webgl-canvas"></canvas>
+
+    <div id="loading-overlay">
+        <div class="loader-card">
+            <h1>AAA ENGINE <span class="accent">v3.0</span></h1>
+            <div class="progress-container">
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progress-fill"></div>
+                </div>
+                <div class="progress-text" id="progress-text">0%</div>
+            </div>
+            <div class="file-list" id="file-list"></div>
+        </div>
+    </div>
+
+    <div class="error-dropdown" id="error-dropdown">
+        <button class="error-toggle" id="error-toggle">
+            <span><span class="icon">⚠</span> System Logs & Errors (<span id="error-count">0</span>)</span>
+            <span class="arrow" id="arrow">▼</span>
+        </button>
+        <div class="error-content" id="error-content">
+            <div class="error-header">
+                <span>Runtime Logs</span>
+                <button class="copy-btn" id="copy-btn">Copy Logs</button>
+            </div>
+            <div class="error-log" id="error-log"></div>
+        </div>
+    </div>
+
+    <script type="module">
+        // =====================================================================
+        // UI ELEMENTS
+        // =====================================================================
+        const loadingOverlay = document.getElementById('loading-overlay');
+        const progressFill = document.getElementById('progress-fill');
+        const progressText = document.getElementById('progress-text');
+        const fileListEl = document.getElementById('file-list');
+        const errorLogEl = document.getElementById('error-log');
+        const errorCountEl = document.getElementById('error-count');
+        const errorDropdown = document.getElementById('error-dropdown');
+        const errorToggle = document.getElementById('error-toggle');
+        const errorContent = document.getElementById('error-content');
+        const copyBtn = document.getElementById('copy-btn');
+        const arrow = document.getElementById('arrow');
+        const canvas = document.getElementById('webgl-canvas');
+
+        let logs = [];
+        let errCount = 0;
+        const isFileProtocol = window.location.protocol === 'file:';
+
+        function addLog(msg, type = 'info', isCmd = false) {
+            const time = new Date().toLocaleTimeString('en-US', { hour12: false });
+            const entry = `[${time}] ${msg}`;
+            logs.push({ msg: entry, type });
+            
+            const div = document.createElement('div');
+            div.className = `log-entry ${type}`;
+            if (isCmd) {
+                div.textContent = msg;
+                div.title = "Click to copy";
+                div.onclick = () => {
+                    navigator.clipboard.writeText(msg);
+                    div.textContent = "Copied!";
+                    setTimeout(() => div.textContent = msg, 1500);
+                };
+            } else {
+                div.textContent = entry;
+            }
+            errorLogEl.appendChild(div);
+            errorLogEl.scrollTop = errorLogEl.scrollHeight;
+            
+            if (type === 'error') {
+                errCount++;
+                errorCountEl.textContent = errCount;
+                errorDropdown.classList.add('has-errors');
+            }
+        }
+
+        function updateFileStatus(index, status, message) {
+            const item = document.getElementById(`file-${index}`);
+            if (!item) return;
+            item.className = `file-item ${status}`;
+            const statusEl = item.querySelector('.status');
+            statusEl.className = `status ${status}`;
+            statusEl.textContent = status === 'loading' ? '⟳' : status === 'success' ? '✓' : status === 'error' ? '✗' : '○';
+            if (message) item.querySelector('.message').textContent = message;
+        }
+
+        // =====================================================================
+        // FILE MANIFEST
+        // =====================================================================
+        const filesToLoad = [
+            { name: 'Three.js r185 (CDN)', url: 'https://unpkg.com/three@0.185.0/build/three.module.js', type: 'cdn' },
+            { name: '001_scene_scatter_math.js', url: './001_scene_scatter_math.js', type: 'local' },
+            { name: '002_scene_geometry_builder.js', url: './002_scene_geometry_builder.js', type: 'local' },
+            { name: '003_scene_instance_composer.js', url: './003_scene_instance_composer.js', type: 'local' },
+            { name: '004_scene_camera_culler.js', url: './004_scene_camera_culler.js', type: 'local' },
+            { name: '005_scene_world_assembler.js', url: './005_scene_world_assembler.js', type: 'local' }
+        ];
+
+        // Initialize File List UI
+        filesToLoad.forEach((file, i) => {
+            const div = document.createElement('div');
+            div.className = 'file-item pending';
+            div.id = `file-${i}`;
+            div.innerHTML = `
+                <span class="status pending">○</span>
+                <span class="name">${file.name}</span>
+                <span class="message">Pending...</span>
+            `;
+            fileListEl.appendChild(div);
+        });
+
+        // =====================================================================
+        // BOOT SEQUENCE
+        // =====================================================================
+        async function boot() {
+            if (isFileProtocol) {
+                addLog('Detected file:// protocol. ES Modules are restricted by CORS in Chromium browsers.', 'warn');
+                addLog('If loading fails, use Firefox, or launch Chrome with the flag below:', 'info');
+                addLog('chrome.exe --allow-file-access-from-files', 'info', true);
+            } else {
+                addLog('Boot sequence initiated via HTTP/HTTPS. Target: 100,000 entities.', 'info');
+            }
+            
+            const modules = {};
+            
+            for (let i = 0; i < filesToLoad.length; i++) {
+                const file = filesToLoad[i];
+                updateFileStatus(i, 'loading', 'Fetching...');
+                addLog(`Loading ${file.name}...`, 'info');
+                
+                try {
+                    // Dynamic import allows us to update the UI between file loads
+                    const mod = await import(file.url);
+                    
+                    if (file.type === 'cdn') {
+                        if (mod.WebGPURenderer !== undefined) {
+                            throw new Error("WebGPU build detected. WebGL2 required.");
+                        }
+                    } else {
+                        modules[file.name] = mod;
+                    }
+                    
+                    updateFileStatus(i, 'success', 'Loaded');
+                    addLog(`Successfully loaded ${file.name}.`, 'success');
+                    
+                    const pct = Math.round(((i + 1) / filesToLoad.length) * 100);
+                    progressFill.style.width = `${pct}%`;
+                    progressText.textContent = `${pct}%`;
+                    
+                } catch (err) {
+                    let errMsg = err.message;
+                    let isCorsError = errMsg.includes('CORS') || errMsg.includes('Failed to fetch') || errMsg.includes('cross origin') || errMsg.includes('net::ERR_FAILED');
+                    
+                    if (isFileProtocol && isCorsError) {
+                        updateFileStatus(i, 'error', 'CORS Blocked');
+                        addLog(`FATAL: Chromium blocked file:// module imports for ${file.name}.`, 'error');
+                        addLog('SOLUTION 1: Open this file in Firefox (allows file:// modules).', 'info');
+                        addLog('SOLUTION 2: Launch Chrome with the following flag:', 'info');
+                        addLog('chrome.exe --allow-file-access-from-files', 'info', true);
+                        addLog('SOLUTION 3: Run a local server (e.g., python -m http.server).', 'info');
+                    } else {
+                        updateFileStatus(i, 'error', 'Failed');
+                        addLog(`FAILED: ${file.name} - ${errMsg}`, 'error');
+                    }
+                    
+                    errorContent.classList.add('open');
+                    arrow.style.transform = 'rotate(180deg)';
+                    return; // Halt boot
+                }
+            }
+            
+            addLog('All modules loaded. Initializing world descriptor...', 'info');
+            
+            try {
+                const worldMod = modules['005_scene_world_assembler.js'];
+                
+                // Create the world with 100,000 instances
+                const world = worldMod.createWorld({ count: 100000, precisionBits: 32 });
+                addLog('World descriptor created (100,000 entities).', 'success');
+                
+                // Generate scatter data and geometry asynchronously
+                await worldMod.generateWorldChunkedAsync(world, { 
+                    bounds: { minX: -50, maxX: 50, minY: 0, maxY: 0, minZ: -50, maxZ: 50 },
+                    jitter: 0.85, 
+                    sizeMin: 0.4, 
+                    sizeMax: 2.8,
+                    noiseScale: 0.04,
+                    noiseAmp: 0.6
+                });
+                addLog('Scatter and geometry generation complete.', 'success');
+                
+                // Initialize Three.js (fetches from CDN dynamically inside the assembler)
+                await worldMod.initThreeJSBridge(world, canvas);
+                addLog('Three.js r185 WebGLRenderer attached.', 'success');
+                
+                // Start the animation loop
+                worldMod.startRenderLoop(world);
+                addLog('Render loop started. Scene is live.', 'success');
+                
+                // Fade out loading screen
+                setTimeout(() => {
+                    loadingOverlay.classList.add('hidden');
+                }, 800);
+
+            } catch (err) {
+                addLog(`FATAL ENGINE ERROR: ${err.message}`, 'error');
+                errorContent.classList.add('open');
+                arrow.style.transform = 'rotate(180deg)';
+            }
+        }
+
+        // =====================================================================
+        // UI EVENTS
+        // =====================================================================
+        errorToggle.addEventListener('click', () => {
+            const isOpen = errorContent.classList.toggle('open');
+            arrow.style.transform = isOpen ? 'rotate(180deg)' : 'rotate(0deg)';
+        });
+
+        copyBtn.addEventListener('click', () => {
+            const text = logs.map(l => l.msg).join('\n');
+            navigator.clipboard.writeText(text).then(() => {
+                copyBtn.textContent = 'Copied!';
+                setTimeout(() => copyBtn.textContent = 'Copy Logs', 2000);
+            }).catch(() => {
+                copyBtn.textContent = 'Failed';
+                setTimeout(() => copyBtn.textContent = 'Copy Logs', 2000);
+            });
+        });
+
+        // Handle global uncaught errors
+        window.addEventListener('error', (e) => {
+            addLog(`Uncaught Window Error: ${e.message} at ${e.filename}:${e.lineno}`, 'error');
+        });
+
+        window.addEventListener('unhandledrejection', (e) => {
+            addLog(`Unhandled Promise Rejection: ${e.reason}`, 'error');
+        });
+
+        // Start boot
+        boot();
+    </script>
+</body>
+</html>
